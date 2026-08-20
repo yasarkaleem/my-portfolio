@@ -34,9 +34,16 @@ if (!isCoarsePointer && !prefersReducedMotion) {
 
   // The ring eases toward the cursor's position on every animation frame instead of
   // via stacked setTimeouts, which used to pile up and fire out of order under load.
-  function animateTrail() {
-    trailX += (mouseX - trailX) * 0.2;
-    trailY += (mouseY - trailY) * 0.2;
+  // The catch-up amount is scaled by the actual time between frames so the motion
+  // stays consistent instead of feeling slower/laggier on lower-refresh-rate displays.
+  let lastFrameTime = performance.now();
+  function animateTrail(now) {
+    const dt = Math.min(now - lastFrameTime, 50); // clamp to avoid a big jump after a stall
+    lastFrameTime = now;
+    // 30% catch-up per 16.67ms (60fps) frame, scaled for other refresh rates
+    const catchUp = 1 - Math.pow(0.7, dt / 16.67);
+    trailX += (mouseX - trailX) * catchUp;
+    trailY += (mouseY - trailY) * catchUp;
     trail.style.transform = `translate(${trailX}px, ${trailY}px) translate(-50%, -50%)`;
     requestAnimationFrame(animateTrail);
   }
