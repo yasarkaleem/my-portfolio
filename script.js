@@ -1,35 +1,59 @@
+const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const isCoarsePointer = window.matchMedia('(pointer: coarse)').matches;
+
 // ----- Custom Cursor -----
-const cursor = document.getElementById('cursor');
-const trail  = document.getElementById('trail');
+// Skip entirely on touch devices / reduced-motion — CSS already falls back
+// to the native cursor for those cases, so there's no point tracking mousemove.
+if (!isCoarsePointer && !prefersReducedMotion) {
+  const cursor = document.getElementById('cursor');
+  const trail  = document.getElementById('trail');
 
-// Hide both elements until the mouse actually moves into the page
-cursor.style.opacity = '0';
-trail.style.opacity  = '0';
-
-document.addEventListener('mousemove', (e) => {
-  // Reveal on first move
-  cursor.style.opacity = '1';
-  trail.style.opacity  = '1';
-
-  cursor.style.left = e.clientX + 'px';
-  cursor.style.top  = e.clientY + 'px';
-  setTimeout(() => {
-    trail.style.left = e.clientX + 'px';
-    trail.style.top  = e.clientY + 'px';
-  }, 80);
-});
-
-// Hide when the mouse leaves the browser window
-document.addEventListener('mouseleave', () => {
   cursor.style.opacity = '0';
   trail.style.opacity  = '0';
-});
 
-// Show again when the mouse re-enters
-document.addEventListener('mouseenter', () => {
-  cursor.style.opacity = '1';
-  trail.style.opacity  = '1';
-});
+  let mouseX = 0, mouseY = 0;
+  let trailX = 0, trailY = 0;
+  let hasMoved = false;
+
+  document.addEventListener('mousemove', (e) => {
+    mouseX = e.clientX;
+    mouseY = e.clientY;
+
+    if (!hasMoved) {
+      // First move: snap the trail straight to the cursor instead of easing in from (0,0)
+      hasMoved = true;
+      trailX = mouseX;
+      trailY = mouseY;
+      cursor.style.opacity = '1';
+      trail.style.opacity  = '1';
+    }
+
+    // The dot itself tracks the mouse 1:1, every frame — no lag
+    cursor.style.transform = `translate(${mouseX}px, ${mouseY}px) translate(-50%, -50%)`;
+  });
+
+  // The ring eases toward the cursor's position on every animation frame instead of
+  // via stacked setTimeouts, which used to pile up and fire out of order under load.
+  function animateTrail() {
+    trailX += (mouseX - trailX) * 0.2;
+    trailY += (mouseY - trailY) * 0.2;
+    trail.style.transform = `translate(${trailX}px, ${trailY}px) translate(-50%, -50%)`;
+    requestAnimationFrame(animateTrail);
+  }
+  requestAnimationFrame(animateTrail);
+
+  document.addEventListener('mouseleave', () => {
+    cursor.style.opacity = '0';
+    trail.style.opacity  = '0';
+  });
+
+  document.addEventListener('mouseenter', () => {
+    if (hasMoved) {
+      cursor.style.opacity = '1';
+      trail.style.opacity  = '1';
+    }
+  });
+}
 
 // ----- Scroll Reveal -----
 // Only animate if IntersectionObserver is supported and NOT a file:// origin
@@ -37,7 +61,7 @@ document.addEventListener('mouseenter', () => {
 const isFileProtocol = window.location.protocol === 'file:';
 const supportsIO = 'IntersectionObserver' in window;
 
-if (supportsIO && !isFileProtocol) {
+if (supportsIO && !isFileProtocol && !prefersReducedMotion) {
   // Add .animate class so elements start hidden
   document.querySelectorAll('.reveal').forEach((el) => el.classList.add('animate'));
 
@@ -62,7 +86,7 @@ if (supportsIO && !isFileProtocol) {
     });
   }, 2000);
 }
-// If file:// or no IO support → elements stay visible (opacity: 1) by default
+// If file:// or no IO support or reduced-motion → elements stay visible (opacity: 1) by default
 
 // ----- Skill Bar Animation -----
 if (supportsIO) {
@@ -71,9 +95,8 @@ if (supportsIO) {
       if (entry.isIntersecting) {
         entry.target.querySelectorAll('.skill-card__fill').forEach((fill) => {
           const targetWidth = fill.getAttribute('data-width');
-          fill.style.width = '0';
           setTimeout(() => {
-            fill.style.transition = 'width 1.2s ease';
+            fill.style.transition = prefersReducedMotion ? 'none' : 'width 1.2s ease';
             fill.style.width = targetWidth;
           }, 200);
         });
@@ -84,3 +107,66 @@ if (supportsIO) {
 
   document.querySelectorAll('.skills-grid').forEach((el) => skillObserver.observe(el));
 }
+
+// ----- Mobile Menu -----
+const navToggle = document.getElementById('navToggle');
+const mobileMenu = document.getElementById('mobileMenu');
+
+function closeMobileMenu() {
+  mobileMenu.classList.remove('open');
+  navToggle.setAttribute('aria-expanded', 'false');
+}
+
+function openMobileMenu() {
+  mobileMenu.classList.add('open');
+  navToggle.setAttribute('aria-expanded', 'true');
+}
+
+navToggle.addEventListener('click', () => {
+  const isOpen = mobileMenu.classList.contains('open');
+  isOpen ? closeMobileMenu() : openMobileMenu();
+});
+
+mobileMenu.querySelectorAll('a').forEach((link) => {
+  link.addEventListener('click', closeMobileMenu);
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeMobileMenu();
+});
+
+// ----- Nav scroll shadow + active-link scroll-spy -----
+const nav = document.getElementById('nav');
+const navLinks = document.querySelectorAll('.nav__links a, .mobile-menu a');
+const sections = Array.from(document.querySelectorAll('section[id]'));
+
+function setActiveLink(id) {
+  navLinks.forEach((link) => {
+    link.classList.toggle('active', link.getAttribute('href') === `#${id}`);
+  });
+}
+
+if (supportsIO) {
+  const sectionObserver = new IntersectionObserver((entries) => {
+    entries.forEach((entry) => {
+      if (entry.isIntersecting) setActiveLink(entry.target.id);
+    });
+  }, { rootMargin: '-40% 0px -55% 0px', threshold: 0 });
+
+  sections.forEach((section) => sectionObserver.observe(section));
+}
+
+window.addEventListener('scroll', () => {
+  nav.classList.toggle('nav--scrolled', window.scrollY > 10);
+}, { passive: true });
+
+// ----- Back to top -----
+const backToTop = document.getElementById('backToTop');
+
+window.addEventListener('scroll', () => {
+  backToTop.classList.toggle('visible', window.scrollY > 600);
+}, { passive: true });
+
+backToTop.addEventListener('click', () => {
+  window.scrollTo({ top: 0, behavior: prefersReducedMotion ? 'auto' : 'smooth' });
+});
